@@ -1,12 +1,27 @@
-# QBIT: OLED desk companion
+# QuBiT_Q: QBIT OLED desk companion
 
-QBIT is a small desk companion with an animated face on a 128×64 OLED screen. The face reacts to your laptop: battery level, charging, CPU/RAM/GPU load, weather, reminders and alarms. The repository has three parts:
+<p align="center">
+  <img src="docs/images/qbit-front.jpg" alt="Printed QBIT case with the OLED face showing two round eyes" width="70%">
+</p>
+
+QBIT is a small desk companion with an animated face on a 128×64 OLED screen. The face reacts to your laptop: battery level, charging, CPU/RAM/GPU load, weather, reminders and alarms. This build puts the OLED in a 3D-printed case based on the original [QBIT](https://github.com/SeanChangX/QBIT) by Sean Chang ([credits](#credits)). The repository has three parts:
 
 * **Firmware** for an AI-Thinker **ESP32-CAM** (Bluetooth) or an **Arduino Uno** (USB), driving an SSD1306 OLED with the U8g2 library.
 * **Desktop apps** (Electron + React + TypeScript): a floating QBIT face with a Control Center, and **QBIT Hub** (`desktop-v2`), which also connects to the ESP32-CAM over Bluetooth and mirrors its mood, battery and weather to the OLED.
 * **Python tools** that send laptop data (battery, weather, clipboard, music, notifications) to the board over a serial port.
 
 Everything runs locally. There are no accounts or API keys: weather comes from [Open-Meteo](https://open-meteo.com/).
+
+## Gallery
+
+| | |
+| --- | --- |
+| ![QBIT next to a laptop keyboard](docs/images/qbit-on-desk.jpg) | ![Sleepy face with the battery indicator at 100 %](docs/images/qbit-sleepy-face.jpg) |
+| On the desk, connected over USB | Sleepy face and battery indicator |
+| ![Sunny weather animation](docs/images/qbit-sunny-weather.jpg) | ![Side view of the printed case](docs/images/qbit-side-view.jpg) |
+| `W1` sunny weather animation | Side view of the printed case |
+| ![OLED wired on a breadboard](docs/images/qbit-breadboard-prototype.jpg) | |
+| Breadboard prototype before going into the case | |
 
 ## Repository layout
 
@@ -19,6 +34,7 @@ desktop-v2/          QBIT Hub: desktop app with Time & Focus, Weather, System, D
   connect-device.sh  Linux helper: binds the paired QBIT-Hub to /dev/rfcomm0 and starts the app
   rfcomm-bind.c      Replacement for `rfcomm bind`, which BlueZ 5.87+ removed
 tools/               Python serial scripts for the OLED (see the table below)
+docs/images/         Photos used in this README
   oled_receiver/     Separate Arduino sketch (Adafruit SSD1306) used by some of the Python tools
 ```
 
@@ -36,6 +52,14 @@ Each firmware folder is its own PlatformIO project. Flash one of them.
 | Link to laptop | Classic Bluetooth SPP (`QBIT-Hub`) and USB-UART, 9600 baud | USB serial, 9600 baud |
 
 On the ESP32-CAM the default I2C pins (21/22) are camera pins, so the OLED uses the free GPIO14/15.
+
+## 3D-printed case
+
+The case in the photos is the QBIT enclosure designed by Sean Chang, printed in black. Download the print files from the original listing:
+
+* [MakerWorld: QBIT - Your IoT Desk Robot (ESP32-C3)](https://makerworld.com/en/models/2400803-qbit-your-iot-desk-robot-esp32-c3), linked from the [QBIT README](https://github.com/SeanChangX/QBIT#3d-printed-case-stl)
+
+The original case is made for an ESP32-C3 Super Mini and an SSD1306 128×64 OLED (I2C). This repository uses an ESP32-CAM or an Arduino Uno instead, so the board sits outside the case or needs a modified base.
 
 ## 1. Flash the firmware
 
@@ -172,17 +196,25 @@ Most scripts have the serial port written at the top of the file (`SERIAL_PORT` 
 
 * `desktop-v2` sends `FG<eyeW>,<eyeH>,<radius>,<gap>,<mouth>` (Face tab) and `T<hh:mm>|<date>` (Device tab), but `firmware_esp32cam` does not handle these commands yet, so they have no effect on the OLED.
 * The emotion table in `desktop-v2/README.md` (10 emotions, `E0`–`E9`) is out of date. The code sends `E0`–`E13`, matching `firmware_esp32cam`. Do not use `desktop-v2` with the Uno firmware: its emotion numbers differ.
-* `server.py` reads `dashboard.html` and `include/sys_idle.h`, which are not in the repository.
+* `server.py` reads `dashboard.html` and `include/sys_idle.h`, which are not in the repository. `sys_idle.h` is the idle animation from the original [QBIT firmware](https://github.com/SeanChangX/QBIT/tree/main/firmware/include) (CC BY-NC-SA 4.0).
 * The Python requirements file is spelled `requirments.txt`.
 * `desktop-v2/rfcomm-bind` is a compiled Linux binary; `connect-device.sh` rebuilds it from `rfcomm-bind.c` when it is missing.
 
-## Contributors
+## Credits
+
+* **QBIT** by **Sean Chang** ([@SeanChangX](https://github.com/SeanChangX)): the original open-source ESP32-C3 desk companion robot, its retro-computer enclosure, and the QBIT name and idle animation. Repository: [SeanChangX/QBIT](https://github.com/SeanChangX/QBIT). Website: [qbit.labxcloud.com](https://qbit.labxcloud.com). Licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+* **Enclosure:** [QBIT - Your IoT Desk Robot (ESP32-C3)](https://makerworld.com/en/models/2400803-qbit-your-iot-desk-robot-esp32-c3) on MakerWorld, by Sean Chang.
+* **Libraries:** [U8g2](https://github.com/olikraus/u8g2) by olikraus, [serialport](https://serialport.io/), [systeminformation](https://systeminformation.io/), [electron-store](https://github.com/sindresorhus/electron-store), [Lucide](https://lucide.dev/) icons, [Open-Meteo](https://open-meteo.com/) weather API.
+
+### This repository
 
 From the commit history:
 
-* [Dharshaneshwaran](https://github.com/Dharshaneshwaran): initial firmware and tools, QBIT Hub (desktop-v2), Bluetooth fixes
+* [Dharshaneshwaran](https://github.com/Dharshaneshwaran): ESP32-CAM and Uno firmware, Python tools, QBIT Hub (desktop-v2), Bluetooth link
 * VIPranav: QBIT Desktop Companion (desktop)
 
 ## License
 
-There is no license file yet, so all rights are reserved by the authors. Add a `LICENSE` file before others reuse the code.
+The original QBIT project is licensed under CC BY-NC-SA 4.0: you must credit the author, you may not use it commercially without the author's permission, and adaptations must be shared under the same licence. Parts of this repository that adapt QBIT (the case, the name, the idle animation used by `server.py`) are covered by those terms.
+
+This repository does not have its own `LICENSE` file yet. Until one is added, the original code here is all rights reserved by its authors.
