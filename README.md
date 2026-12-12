@@ -1,101 +1,188 @@
-# Smart OLED Hub
+# QBIT: OLED desk companion
 
-Arduino Uno / ESP32-CAM + SSD1306 128x64 OLED dashboard with face expressions, weather animations, and laptop data display.
+QBIT is a small desk companion with an animated face on a 128×64 OLED screen. The face reacts to your laptop: battery level, charging, CPU/RAM/GPU load, weather, reminders and alarms. The repository has three parts:
 
-## Structure
+* **Firmware** for an AI-Thinker **ESP32-CAM** (Bluetooth) or an **Arduino Uno** (USB), driving an SSD1306 OLED with the U8g2 library.
+* **Desktop apps** (Electron + React + TypeScript): a floating QBIT face with a Control Center, and **QBIT Hub** (`desktop-v2`), which also connects to the ESP32-CAM over Bluetooth and mirrors its mood, battery and weather to the OLED.
+* **Python tools** that send laptop data (battery, weather, clipboard, music, notifications) to the board over a serial port.
+
+Everything runs locally. There are no accounts or API keys: weather comes from [Open-Meteo](https://open-meteo.com/).
+
+## Repository layout
 
 ```
-├── firmware_uno/           # Arduino Uno firmware (standalone project)
-│   ├── src/
-│   │   └── main.cpp        # Main firmware code
-│   └── platformio.ini      # PlatformIO config (board: uno)
-├── firmware_esp32cam/      # ESP32-CAM firmware (standalone project)
-│   ├── src/
-│   │   └── main.cpp        # Main firmware code (OLED on GPIO14/15)
-│   └── platformio.ini      # PlatformIO config (board: esp32cam)
-├── tools/                  # Python companion scripts (shared by both)
-│   ├── oled_smart.py       # Main hub script (battery, weather, music, clipboard)
-│   ├── oled_auto.py        # Auto-cycling dashboard
-│   ├── oled_dashboard.py
-│   ├── oled_hub.py
-│   ├── oled_notify.py
-│   ├── clipboard_oled.py
-│   ├── trackpad_oled.py
-│   ├── allow_clicker.py
-│   ├── send_time.py
-│   ├── server.py
-│   └── notify_listener.py
-└── docs/
+firmware_esp32cam/   ESP32-CAM firmware: Bluetooth SPP "QBIT-Hub" + USB serial, 14 expressions (used by desktop-v2)
+firmware_uno/        Arduino Uno firmware: USB serial, 10 emotions, weather and charging animations
+firmware/            Earlier combined firmware with both [env:uno] and [env:esp32cam] (USB serial, 10 emotions)
+desktop/             QBIT Desktop Companion: floating face widget, Control Center, reminders, tray, system stats
+desktop-v2/          QBIT Hub: desktop app with Time & Focus, Weather, System, Device (Bluetooth), Face editor
+  connect-device.sh  Linux helper: binds the paired QBIT-Hub to /dev/rfcomm0 and starts the app
+  rfcomm-bind.c      Replacement for `rfcomm bind`, which BlueZ 5.87+ removed
+tools/               Python serial scripts for the OLED (see the table below)
+  oled_receiver/     Separate Arduino sketch (Adafruit SSD1306) used by some of the Python tools
 ```
 
-## Features
+Each firmware folder is its own PlatformIO project. Flash one of them.
 
-- **Face Expressions**: Happy/Normal/Sad/Angry based on battery level
-- **Blink Animation**: Eyes blink every 3-5 seconds
-- **Charging Animation**: Battery filling + particles when plugged in (stops at 100%)
-- **Rain Effect**: Falling drops when weather is rainy
-- **Sunny Animation**: Rotating sun rays every 30 min
-- **Monsoon Animation**: Heavy rain with clouds every 30 min
-- **Clipboard Scrolling**: Ctrl+C text scrolls across OLED
-- **Music Display**: Shows currently playing song from browser/Spotify
-- **Notifications**: Detects popup windows (Phone Link, calls)
-- **Dashboard**: CPU, RAM, Battery stats
-- **Weather**: Coimbatore weather every 30 minutes
-- **Brightness**: Auto-detects screen brightness changes
+## Hardware
 
-## Setup
+| | ESP32-CAM (`firmware_esp32cam`) | Arduino Uno (`firmware_uno`) |
+| --- | --- | --- |
+| Board | AI-Thinker ESP32-CAM (camera not used) | Arduino Uno (ATmega328P) |
+| OLED | SSD1306 128×64, I2C address `0x3C` | SSD1306 128×64, I2C address `0x3C` |
+| OLED SDA | **GPIO14** | **A4** |
+| OLED SCL | **GPIO15** | **A5** |
+| OLED power | 3.3 V and GND | VCC and GND (check your module's voltage) |
+| Link to laptop | Classic Bluetooth SPP (`QBIT-Hub`) and USB-UART, 9600 baud | USB serial, 9600 baud |
 
-### Firmware (pick one folder — they are independent)
+On the ESP32-CAM the default I2C pins (21/22) are camera pins, so the OLED uses the free GPIO14/15.
 
-**Option 1: Arduino Uno**
+## 1. Flash the firmware
+
+Install [PlatformIO](https://platformio.org/) (CLI or the VS Code extension), then:
+
 ```bash
+# ESP32-CAM
+cd firmware_esp32cam
+pio run -t upload
+pio device monitor        # 9600 baud; prints READY after boot
+
+# or Arduino Uno
 cd firmware_uno
 pio run -t upload
 ```
 
-**Option 2: ESP32-CAM**
-```bash
-cd firmware_esp32cam
-pio run -t upload
-```
-> ESP32-CAM has no onboard USB chip: use an external USB-UART on UART0
-> (`TX=GPIO1` → adapter RX, `RX=GPIO3` → adapter TX, `GND` → GND) with
-> **GPIO0 pulled to GND** while flashing (or an ESP32-CAM-MB programmer base).
+The ESP32-CAM has no USB chip. Flash it through an external USB-UART adapter on UART0 (board `TX=GPIO1` → adapter RX, `RX=GPIO3` → adapter TX, GND → GND) with **GPIO0 pulled to GND** while flashing, or use an ESP32-CAM-MB base. The ESP32 build uses the `huge_app.csv` partition table, because classic Bluetooth and U8g2 do not fit the default one.
 
-### Python Hub
+The ESP32 firmware turns off the brown-out detector. Classic Bluetooth draws current spikes when a client connects, and on weak USB power that reset the board ("connect, then drop"). Give the board a solid 5 V supply.
+
+After boot the OLED shows **"QBIT Hub / Bluetooth / Pair: QBIT-Hub"** and the board prints `READY` on USB and Bluetooth.
+
+## 2. Run a desktop app
+
+Both apps need [Node.js](https://nodejs.org/) and npm (Node.js 22 LTS is recommended in `desktop/README.md`).
+
+### QBIT Hub (`desktop-v2`), with the ESP32-CAM over Bluetooth
+
+```bash
+cd desktop-v2
+npm install
+npm run dev          # Vite + Electron in watch mode
+npm run build        # type-check and build
+npm start            # run the built app
+npm run dist         # portable Windows .exe in release/
+```
+
+Tabs: **Overview, Time & Focus** (clock, calendar, alarms, countdown, Pomodoro), **Weather** (search a city; current conditions and a 5-day forecast from Open-Meteo), **System** (CPU, RAM, GPU, battery), **Device**, **Face** (eye size, roundness, spacing and mouth for the resting face), **Reminders** and **Settings**.
+
+Pair the board first:
+
+1. Power the flashed ESP32-CAM and pair **QBIT-Hub** in your operating system's Bluetooth settings. Pairing creates a serial port: `COMx` on Windows, `/dev/rfcomm0` on Linux, `/dev/cu.*` on macOS.
+2. On Linux with BlueZ 5.87 or newer, run `./connect-device.sh <MAC> [channel]`. It builds `rfcomm-bind` if needed, binds `/dev/rfcomm0` (asks for sudo) and starts the app. Pass your own board's MAC address; the default in the script is the developer's board.
+3. In the app, open **Device → Scan ports**, then **Connect** on the Bluetooth port. **Auto-connect** (on by default in Settings) reconnects to the last port on the next start.
+
+While connected, the app sends only values that changed, because the link runs at 9600 baud:
+
+| Desktop state | Sent to the board | Setting |
+| --- | --- | --- |
+| Current expression | `E0`–`E13` | Send moods to device |
+| Battery percent and charging | `B<percent>,<0\|1>` | always |
+| Weather: rain / clear | `R1`/`R0` and `W2` (monsoon) / `W1` (sunny) | Send weather to device |
+| Reminder or alarm fires | `A<text>` | always |
+| Link up / down | `BT1` / `BT0` | always |
+
+If the board was already running when the app connected, it does not print `READY` again. The Device tab then shows "No READY handshake"; press the board's reset button if you need a fresh handshake.
+
+`serialport` is a native module. If it fails to load, see the rebuild commands in [desktop-v2/README.md](desktop-v2/README.md).
+
+### QBIT Desktop Companion (`desktop`), Windows widget only
+
+```bash
+cd desktop
+npm install
+npm run dev
+npm test             # build + expression, smoke and upgrade checks (interactive Windows session)
+npm run test:drag    # real mouse drag and position restore
+npm run test:hardware
+```
+
+A floating, draggable QBIT face with eye tracking, 14 SVG expressions, reminders that keep running in the tray, sound, and CPU/RAM/GPU/battery monitoring. On Windows, `Start-QBIT.cmd` installs, builds and starts it. Details are in [desktop/README.md](desktop/README.md). This app does not talk to the board.
+
+## How QBIT chooses its mood
+
+Both desktop apps share one expression engine (`electron/expressionEngine.ts`):
+
+* Activity score = CPU × 0.45 + RAM × 0.25 + GPU × 0.30. Without a valid GPU reading, CPU and RAM are re-weighted to 100 %. RAM alone cannot make QBIT stressed.
+* Moods are smoothed over 5 samples with 4 points of hysteresis and stay for at least 8 seconds, so the face does not flicker.
+* Priority, highest first: battery at or below 5 % while discharging (exhausted), reminder or alarm (alert, 12 s), click (playful, 3 s), charger plugged in (charging, 4 s), battery at or below 20 % (worried), hardware activity, then the resting expression from Settings.
+
+The 14 expressions, with their index for the `E<n>` command on the ESP32-CAM firmware:
+
+| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| idle | happy | curious | sleepy | focused | excited | surprised | worried | stressed | exhausted | playful | alert | charging | thinking |
+
+The Uno firmware and `firmware/` use 10 emotions instead: 0 Happy, 1 Normal, 2 Sad, 3 Angry, 4 Charging, 5 Sleepy, 6 Excited, 7 Worried, 8 Cool, 9 Alert.
+
+## Serial protocol
+
+One command per line, newline-terminated, 9600 baud. On the ESP32-CAM the same parser reads USB serial and Bluetooth.
+
+| Command | Effect |
+| --- | --- |
+| `BT1` / `BT0` | Bluetooth icon on / off |
+| `B<percent>,<0\|1>` | Battery level and charging flag; plugging in shows the charging face |
+| `R1` / `R0` | Rain on / off (rain sets the worried face) |
+| `C<text>` | Scrolling clipboard text, 10 s |
+| `M<text>` | Scrolling text with the focused face, 10 s |
+| `A<text>` | Alert text with the alert face, 5 s |
+| `D<text>` | Dashboard text, 8 s |
+| `W1` / `W2` | Sunny / monsoon animation, up to 5 minutes |
+| `E<n>` | Set the expression directly (`E0`–`E13` on ESP32-CAM, `E0`–`E9` on Uno) |
+| `P` | Demo: cycle through every expression |
+
+Quick test from a serial monitor: send `E1`, then `B45,1`, then `AHello QBIT`.
+
+## Python tools
+
 ```bash
 cd tools
-pip install pyserial psutil requests
-python oled_smart.py
+python -m pip install -r requirments.txt
 ```
 
-### Send Manual Notification
-```bash
-python oled_smart.py notify "Your message here"
-```
+Most scripts have the serial port written at the top of the file (`SERIAL_PORT` / `PORT`). Change it to your board's port before running.
 
-## Serial Protocol
+| Script | What it does | Port / baud in the file |
+| --- | --- | --- |
+| `oled_smart.py` | Main hub: battery, weather (Coimbatore), music, clipboard; `python oled_smart.py notify "text"` sends one alert | COM4, 9600 |
+| `oled_auto.py` | Auto-cycling dashboard | COM3, 9600 |
+| `oled_dashboard.py` | Weather, battery, CPU/RAM, music visualiser, notifications, calendar | COM4, 9600 |
+| `oled_hub.py` | Auto-cycles battery, weather, CPU, brightness, time; clipboard and brightness changes | COM3, 9600 |
+| `oled_notify.py` | Ctrl+Shift+O sends the clipboard; console messages; Windows notifications | COM3, 9600 |
+| `clipboard_oled.py` | Copied text appears on the OLED | COM3, 9600 |
+| `notify_listener.py` | Watches the foreground window and Phone Link for notifications | |
+| `allow_clicker.py` | Shows "Allow?" dialogs on the OLED; a button on the board clicks Allow / Decline | COM3, 9600 |
+| `trackpad_oled.py` | Moves a cursor on the OLED with the laptop trackpad | COM3, 115200 |
+| `send_time.py` | Sends `THH:MM:SS` every second (for `oled_receiver.ino`) | COM3, 9600 |
+| `server.py` | Web dashboard that streams frames to the board (`--port`, `--baud`, default 2,000,000) | argument |
 
-| Command | Format | Description |
-|---------|--------|-------------|
-| B | `B<level>,<charging>` | Battery level (0-100) and charging state |
-| R | `R<0\|1>` | Rain on/off |
-| C | `C<text>` | Clipboard text (scrolls, stays) |
-| A | `A<text>` | Alert message (shows 5 sec) |
-| D | `D<text>` | Dashboard text (shows 8 sec) |
-| M | `M<text>` | Music/scroll text |
-| W | `W<1\|2>` | Weather: 1=sunny, 2=monsoon |
+`send_time.py` and some older scripts use commands (`T…`, `NOTIFY|…`) that only the separate sketch in `tools/oled_receiver/` understands, not the PlatformIO firmware.
 
-## Hardware
+## Known issues
 
-**Option 1 (firmware_uno):**
-- Arduino Uno (ATmega328P)
-- SSD1306 128x64 OLED (I2C, address 0x3C) — SCL → A5, SDA → A4
+* `desktop-v2` sends `FG<eyeW>,<eyeH>,<radius>,<gap>,<mouth>` (Face tab) and `T<hh:mm>|<date>` (Device tab), but `firmware_esp32cam` does not handle these commands yet, so they have no effect on the OLED.
+* The emotion table in `desktop-v2/README.md` (10 emotions, `E0`–`E9`) is out of date. The code sends `E0`–`E13`, matching `firmware_esp32cam`. Do not use `desktop-v2` with the Uno firmware: its emotion numbers differ.
+* `server.py` reads `dashboard.html` and `include/sys_idle.h`, which are not in the repository.
+* The Python requirements file is spelled `requirments.txt`.
+* `desktop-v2/rfcomm-bind` is a compiled Linux binary; `connect-device.sh` rebuilds it from `rfcomm-bind.c` when it is missing.
 
-**Option 2 (firmware_esp32cam):**
-- AI-Thinker ESP32-CAM (OV2640 stays disabled in this project)
-- SSD1306 128x64 OLED (I2C, address 0x3C) — SCL → **GPIO15**, SDA → **GPIO14**
-  (default I2C pins 21/22 are camera pins on this board, so free GPIOs are used)
+## Contributors
 
-- U8G2 library (page-buffer mode)
-# Vijay_s_qq
+From the commit history:
+
+* [Dharshaneshwaran](https://github.com/Dharshaneshwaran): initial firmware and tools, QBIT Hub (desktop-v2), Bluetooth fixes
+* VIPranav: QBIT Desktop Companion (desktop)
+
+## License
+
+There is no license file yet, so all rights are reserved by the authors. Add a `LICENSE` file before others reuse the code.
